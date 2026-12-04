@@ -28,7 +28,7 @@ try{
   const snap=await a.evaluate(async()=>{
    const deadline=performance.now()+900;let el=null,anims=[];
    while(performance.now()<deadline){
-    el=[...document.querySelectorAll('.message-main')].find(m=>m.querySelector('.bubble')?.textContent==='A little bounce for you');
+    el=[...document.querySelectorAll('.message-main')].find(m=>m.querySelector('.message-text')?.textContent==='A little bounce for you');
     if(el){anims=el.getAnimations();if(anims.length)break}
     await new Promise(r=>requestAnimationFrame(r))}
    if(!el||!anims.length)return{found:!!el,anims:anims.length,first:'',overshoot:false,glass:false,travel:false,radius:false};
@@ -47,8 +47,8 @@ try{
   assert.equal(snap.radius,false,'The bounce never animates border-radius');
   assert.match(snap.first,/translateY\(8px\)/,'The bounce starts 8px below rest');
   await a.getByText('A little bounce for you',{exact:true}).waitFor();
-  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.bubble')].find(e=>e.textContent==='A little bounce for you');return el&&!el.parentElement.getAnimations().length},{timeout:2000});
-  const settled=await a.evaluate(()=>{const el=[...document.querySelectorAll('.bubble')].find(e=>e.textContent==='A little bounce for you');const m=el.parentElement;return{opacity:getComputedStyle(m).opacity,anims:m.getAnimations().length,glass:!!document.querySelector('.message-main.morphing,.message-main.morph-settling')}});
+  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.message-main')].find(e=>e.querySelector('.message-text')?.textContent==='A little bounce for you');return el&&!el.getAnimations().length},{timeout:2000});
+  const settled=await a.evaluate(()=>{const el=[...document.querySelectorAll('.message-main')].find(e=>e.querySelector('.message-text')?.textContent==='A little bounce for you');const m=el;return{opacity:getComputedStyle(m).opacity,anims:m.getAnimations().length,glass:!!document.querySelector('.message-main.morphing,.message-main.morph-settling')}});
   assert.equal(settled.opacity,'1','Message settles fully painted');
   assert.equal(settled.anims,0,'No animation lingers after the bounce');
   assert.equal(settled.glass,false,'No glass skin lingers after the bounce');
@@ -57,7 +57,7 @@ try{
   await a.locator('#message-input').fill('A gentle bounce');
   await a.getByRole('button',{name:'Send message',exact:true}).click();
   await a.getByText('A gentle bounce',{exact:true}).waitFor();
-  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.bubble')].find(e=>e.textContent==='A gentle bounce');return el&&!el.parentElement.getAnimations().length},{timeout:2000});
+  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.message-main')].find(e=>e.querySelector('.message-text')?.textContent==='A gentle bounce');return el&&!el.getAnimations().length},{timeout:2000});
   assert.equal(await a.locator('.message-main.morphing').count(),0);
   await a.evaluate(()=>{delete document.documentElement.dataset.motion});
   // Reduced motion: no bounce at all, the message still sends.
@@ -77,8 +77,8 @@ try{
   await a.locator('#message-input').fill('Closed keyboard landing');
   await a.getByRole('button',{name:'Send message',exact:true}).click();
   await a.getByText('Closed keyboard landing',{exact:true}).waitFor();
-  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.bubble')].find(e=>e.textContent==='Closed keyboard landing');return el&&!el.parentElement.getAnimations().length},{timeout:2000});
-  const closed=await a.getByText('Closed keyboard landing').boundingBox();
+  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.message-main')].find(e=>e.querySelector('.message-text')?.textContent==='Closed keyboard landing');return el&&!el.getAnimations().length},{timeout:2000});
+  const closed=await a.locator('.bubble').filter({hasText:'Closed keyboard landing'}).boundingBox();
   // Keyboard open: shrink the viewport, send, dismiss mid-bounce.
   await viewport(a,520);
   await a.locator('#message-input').focus();
@@ -90,14 +90,14 @@ try{
   // keyboard dismissing moves message and animation together.
   const midSnap=await a.evaluate(async()=>{
    const deadline=performance.now()+900;let el=null;
-   while(performance.now()<deadline){el=[...document.querySelectorAll('.message-main')].find(m=>m.querySelector('.bubble')?.textContent==='Open keyboard landing');if(el&&el.getAnimations().length)break;el=null;await new Promise(r=>requestAnimationFrame(r))}
+   while(performance.now()<deadline){el=[...document.querySelectorAll('.message-main')].find(m=>m.querySelector('.message-text')?.textContent==='Open keyboard landing');if(el&&el.getAnimations().length)break;el=null;await new Promise(r=>requestAnimationFrame(r))}
    if(!el)return{found:false};
    return{found:true,box:el.querySelector('.bubble').getBoundingClientRect().toJSON()};
   });
   assert.equal(midSnap.found,true,'Bounce is in flight as the keyboard dismisses');
   await a.getByText('Open keyboard landing',{exact:true}).waitFor();
-  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.bubble')].find(e=>e.textContent==='Open keyboard landing');return el&&!el.parentElement.getAnimations().length},{timeout:2000});
-  const open=await a.getByText('Open keyboard landing').boundingBox();
+  await a.waitForFunction(()=>{const el=[...document.querySelectorAll('.message-main')].find(e=>e.querySelector('.message-text')?.textContent==='Open keyboard landing');return el&&!el.getAnimations().length},{timeout:2000});
+  const open=await a.locator('.bubble').filter({hasText:'Open keyboard landing'}).boundingBox();
   assert(Math.abs(open.y-closed.y)<8,'Keyboard-open send must land at the same height as the closed send');
   assert(Math.abs((open.x+open.width)-(closed.x+closed.width))<8,'Own bubbles stay right-aligned in both cases');
   const midC={x:midSnap.box.x+midSnap.box.width/2,y:midSnap.box.y+midSnap.box.height/2},openC={x:open.x+open.width/2,y:open.y+open.height/2};
@@ -108,10 +108,21 @@ try{
  await check('dialog exits are noninteractive, interruptible and leave no ghosts or stale focus',async()=>{for(let i=0;i<4;i++){await b.getByRole('button',{name:'Conversation options',exact:true}).click();await b.getByRole('button',{name:'Close',exact:true}).click()}await b.waitForTimeout(200);assert.equal(await b.locator('.motion-ghost').count(),0);assert.equal(await b.locator('#app').evaluate(el=>el.inert),false);assert.equal(await b.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Conversation options')});
  await check('native close requests dismiss dialogs and navigation without changing browser history',async()=>{const available=await b.evaluate(()=>!!window.CloseWatcher);if(!available)return;const history=await b.evaluate(()=>window.history.length);await b.getByRole('button',{name:'Conversation options',exact:true}).click();await b.getByRole('dialog').waitFor();await b.evaluate(()=>window.__closeRequests.at(-1).requestClose());await b.getByRole('dialog').waitFor({state:'hidden'});await b.getByRole('button',{name:'Open navigation',exact:true}).click();await b.getByRole('dialog',{name:'Our spaces',exact:true}).waitFor();await b.evaluate(()=>window.__closeRequests.at(-1).requestClose());await b.getByRole('dialog',{name:'Our spaces',exact:true}).waitFor({state:'hidden'});assert.equal(await b.evaluate(()=>window.history.length),history)});
  await check('reduced motion cancels in-flight animations while retaining every interaction',async()=>{await b.getByRole('button',{name:'Conversation options',exact:true}).click();await b.emulateMedia({reducedMotion:'reduce'});assert.equal(await b.locator('#modal-root .modal').evaluate(el=>el.getAnimations().length),0);await b.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await b.locator('.motion-ghost').count(),0);await viewport(b,500,14);assert.equal(Math.round((await b.locator('.app-layout').boundingBox()).y),14,'Reduced motion must retain viewport positioning');const composer=await b.locator('#composer').boundingBox();assert(composer.y+composer.height<=515,'Reduced motion keeps the composer inside the visible viewport');await viewport(b,892);await b.emulateMedia({reducedMotion:'no-preference'})});
- await check('settled mobile typography, colors, spacing and bubble geometry match the baseline',async()=>{
+ await check('settled mobile shell matches the baseline and bubbles stay compact',async()=>{
   const props=['fontFamily','fontWeight','fontSize','letterSpacing','lineHeight','color','backgroundColor','borderRadius','paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginBottom','textAlign'];const selectors=['.chat-header','#partner-name','.message.own .bubble','.message:not(.own) .bubble','.composer','.composer textarea','.composer .send','.mobile-spaces'];
   async function capture(base){const c=await browser.newContext({viewport:{width:412,height:892},serviceWorkers:'block'});contexts.push(c);await f.install(c);if(base)await c.route('**/assets/**',route=>{const u=new URL(route.request().url());return route.continue(u.pathname.startsWith('/baseline/')?{}:{url:origin+'/baseline'+u.pathname})});const p=await c.newPage();await p.goto(origin+(base?'/baseline/':'/'));await p.getByRole('button',{name:'Take a peek',exact:false}).click();await p.locator('#message-input').waitFor();await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(450);return p.evaluate(({selectors,props})=>selectors.map(s=>{const e=document.querySelector(s),c=getComputedStyle(e),r=e.getBoundingClientRect();return{selector:s,styles:Object.fromEntries(props.map(k=>[k,c[k]])),width:Math.round(r.width*100)/100,height:Math.round(r.height*100)/100}}),{selectors,props})}
-  const baseline=JSON.parse(await readFile('tests/fixtures/motion-resting-styles.json','utf8')).styles,updated=await capture(false);await writeFile('work/native-motion/design-comparison.json',JSON.stringify({baseline,updated},null,2));for(let i=0;i<baseline.length;i++){assert.deepEqual(updated[i].styles,baseline[i].styles);assert(Math.abs(updated[i].width-baseline[i].width)<=.5);assert(Math.abs(updated[i].height-baseline[i].height)<=.5)}
+  const baseline=JSON.parse(await readFile('tests/fixtures/motion-resting-styles.json','utf8')).styles,updated=await capture(false);await writeFile('work/native-motion/design-comparison.json',JSON.stringify({baseline,updated},null,2));for(let i=0;i<baseline.length;i++){
+   if(updated[i].selector.endsWith('.bubble')){
+    assert(Number(updated[i].styles.fontWeight)>=600);
+    assert(parseFloat(updated[i].styles.paddingTop)<parseFloat(baseline[i].styles.paddingTop));
+    const {fontWeight,fontSize,lineHeight,paddingTop,paddingBottom,paddingLeft,paddingRight,...rest}=updated[i].styles;
+    for(const key of Object.keys(rest))assert.equal(rest[key],baseline[i].styles[key]);
+   }else{
+    assert.deepEqual(updated[i].styles,baseline[i].styles);
+    assert(Math.abs(updated[i].width-baseline[i].width)<=.5);
+    assert(Math.abs(updated[i].height-baseline[i].height)<=.5);
+   }
+  }
  });
  await check('frame and long-animation-frame diagnostics collect actual browser timings',async()=>{await a.emulateMedia({reducedMotion:'no-preference'});await bottom(a);metrics.frames=await a.evaluate(async()=>{const frames=[],loafs=[];let o;try{o=new PerformanceObserver(list=>loafs.push(...list.getEntries().map(e=>({duration:e.duration,blockingDuration:e.blockingDuration}))));o.observe({type:'long-animation-frame',buffered:false})}catch{}let prior=performance.now();for(let i=0;i<90;i++){await new Promise(requestAnimationFrame);const now=performance.now();frames.push(now-prior);prior=now;if(i%15===0){const t=document.querySelector('#message-input');t.value+=' a little thought';t.dispatchEvent(new Event('input',{bubbles:true}))}}o?.disconnect();return{longAnimationFrameSupported:PerformanceObserver.supportedEntryTypes.includes('long-animation-frame'),samples:frames.length,p50:frames.sort((a,b)=>a-b)[45],p95:frames[85],max:Math.max(...frames),longAnimationFrames:loafs}});console.log('FRAME DIAGNOSTICS '+JSON.stringify(metrics.frames));assert(metrics.frames.longAnimationFrames.every(e=>e.duration<500),'No catastrophic rendering stall')});
  assert.deepEqual(errors,[]);await writeFile('work/native-motion/report.json',JSON.stringify({passed:true,kind:'Chromium emulation and synthetic VisualViewport events, not physical Android IME/120Hz validation',results,metrics,errors},null,2));

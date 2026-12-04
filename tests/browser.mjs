@@ -21,6 +21,27 @@ try{
  });
  const cdp=await phone.newCDPSession(layaana);await cdp.send('Emulation.setCPUThrottlingRate',{rate:6});
  await check('two isolated sessions restore the correct partner and initial history',async()=>{await Promise.all([login(zaahid,users[0]),login(layaana,users[1])]);assert.equal(await zaahid.locator('#partner-name').textContent(),'Layaana');assert.equal(await layaana.locator('#partner-name').textContent(),'Zaahid');await until(()=>fixture.members.every(m=>m.last_read>=350))});
+ await check('phone fits more messages with timestamps and receipts inside the bubbles',async()=>{
+  const layout=await layaana.locator('#messages').evaluate(log=>{
+   const bounds=log.getBoundingClientRect();
+   const visible=[...log.querySelectorAll('.bubble')].filter(bubble=>{
+    const rect=bubble.getBoundingClientRect();
+    return rect.top>=bounds.top&&rect.bottom<=bounds.bottom;
+   });
+   return {
+    count:visible.length,
+    inline:visible.every(bubble=>{
+     const text=bubble.querySelector('.message-text').getBoundingClientRect();
+     const metadata=bubble.querySelector(':scope .message-meta').getBoundingClientRect();
+     return metadata.left>=text.right&&metadata.bottom<=text.bottom+2;
+    }),
+    ownReceipts:log.querySelectorAll('.own .bubble .message-meta [data-receipt]').length,
+   };
+  });
+  assert(layout.count>=10,'Short conversations should show at least ten complete bubbles at 390 × 844');
+  assert(layout.inline,'Short messages should share their line with the timestamp and receipt');
+  assert(layout.ownReceipts>0,'Outgoing receipts should be inside their bubbles');
+ });
  await check('a new message bounces on the live timeline, stays painted, and keeps its bubble through acknowledgement',async()=>{
   const message='Zaahid → Layaana: hello ♡';
   for(const page of [zaahid,layaana])await page.evaluate(()=>{
@@ -32,7 +53,7 @@ try{
    Element.prototype.animate=function(frames,options){
     const animation=animate.call(this,frames,options);
     if(this.matches('.message-main'))window.messageEntrances.push({
-     text:this.querySelector('.bubble').textContent,
+     text:this.querySelector('.message-text')?.textContent,
      connected:this.isConnected,
      liveTimeline:animation.timeline===document.timeline,
      transforms:animation.effect.getKeyframes().map(frame=>frame.transform)
@@ -64,7 +85,7 @@ try{
     assert.equal(entries[0].connected,true);
     assert.equal(entries[0].liveTimeline,true);
     assert(entries[0].transforms.some(transform=>transform.includes('translateY(-3px)')),'The entrance must overshoot before settling');
-    await page.waitForFunction(text=>[...document.querySelectorAll('.bubble')].some(el=>el.textContent===text&&getComputedStyle(el.parentElement).opacity==='1'&&!el.parentElement.getAnimations().length),message);
+    await page.waitForFunction(text=>[...document.querySelectorAll('.message-main')].some(el=>el.querySelector('.message-text')?.textContent===text&&getComputedStyle(el).opacity==='1'&&!el.getAnimations().length),message);
    }
   }finally{
    release();await response;await zaahid.unroute(sendRoute);
@@ -84,7 +105,7 @@ try{
  await check('personal clear leaves partner history and saved keepsakes intact',async()=>{await zaahid.getByRole('button',{name:'Conversation options'}).click();await zaahid.getByRole('button',{name:'Clear my chat…'}).click();await zaahid.getByRole('button',{name:'Clear my chat',exact:true}).click();await zaahid.getByRole('heading',{name:'A fresh little page.'}).waitFor();assert.equal(await layaana.getByText('While you were reading earlier',{exact:true}).count(),1);await zaahid.getByRole('button',{name:'Keepsakes',exact:true}).click();await zaahid.getByText('Edited while away',{exact:true}).waitFor();await zaahid.getByRole('button',{name:'Our conversation',exact:true}).click();await send(layaana,'A fresh page, and still us.');await zaahid.getByText('A fresh page, and still us.',{exact:true}).waitFor()});
  await check('failed mobile send survives reload and retries exactly once',async()=>{await phone.setOffline(true);await send(layaana,'The saved mobile outbox');await layaana.getByRole('button',{name:'Failed · retry',exact:true}).waitFor();await phone.setOffline(false);await layaana.reload();await layaana.getByRole('button',{name:'Failed · retry',exact:true}).waitFor();await layaana.getByRole('button',{name:'Failed · retry',exact:true}).click();await zaahid.getByText('The saved mobile outbox',{exact:true}).waitFor();assert.equal(fixture.messages.filter(m=>m.body==='The saved mobile outbox').length,1)});
  await check('six-times CPU-throttled phone stays within a one-hundred-message window',async()=>{for(let i=1;i<=150;i++)fixture.add(users[0].id,'Performance burst '+i);await layaana.getByText('Performance burst 150',{exact:true}).waitFor();assert.equal(await layaana.locator('[data-message]').count(),100)});
- await check('six-times CPU-throttled phone sends and paints promptly',async()=>{const duration=await layaana.evaluate(async()=>{const input=document.querySelector('#message-input');input.value='A responsive little hello';input.dispatchEvent(new Event('input',{bubbles:true}));const at=performance.now();document.querySelector('#composer').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await new Promise(resolve=>{const tick=()=>{if([...document.querySelectorAll('.bubble')].some(el=>el.textContent==='A responsive little hello'))requestAnimationFrame(resolve);else requestAnimationFrame(tick)};requestAnimationFrame(tick)});return performance.now()-at});assert(duration<500,`Send-to-paint ${duration.toFixed(1)}ms exceeded 500ms under 6× CPU throttling`);results.push({name:'throttled phone optimistic send-to-paint',ms:Math.round(duration)});assert.equal(await layaana.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await layaana.screenshot({path:'work/phone-verified.png'});await zaahid.screenshot({path:'work/desktop-verified.png'})});
+ await check('six-times CPU-throttled phone sends and paints promptly',async()=>{const duration=await layaana.evaluate(async()=>{const input=document.querySelector('#message-input');input.value='A responsive little hello';input.dispatchEvent(new Event('input',{bubbles:true}));const at=performance.now();document.querySelector('#composer').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await new Promise(resolve=>{const tick=()=>{if([...document.querySelectorAll('.message-text')].some(el=>el.textContent==='A responsive little hello'))requestAnimationFrame(resolve);else requestAnimationFrame(tick)};requestAnimationFrame(tick)});return performance.now()-at});assert(duration<500,`Send-to-paint ${duration.toFixed(1)}ms exceeded 500ms under 6× CPU throttling`);results.push({name:'throttled phone optimistic send-to-paint',ms:Math.round(duration)});assert.equal(await layaana.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await layaana.screenshot({path:'work/phone-verified.png'});await zaahid.screenshot({path:'work/desktop-verified.png'})});
  await check('slow-network cold login paints without loading the messaging SDK',async()=>{
   const context=await browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'}),page=await context.newPage();
   const session=await context.newCDPSession(page);await session.send('Emulation.setCPUThrottlingRate',{rate:6});await session.send('Network.enable');await session.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:90000});
