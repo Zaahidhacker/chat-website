@@ -42,7 +42,7 @@ try{
   assert(layout.inline,'Short messages should share their line with the timestamp and receipt');
   assert(layout.ownReceipts>0,'Outgoing receipts should be inside their bubbles');
  });
- await check('a new message bounces on the live timeline, stays painted, and keeps its bubble through acknowledgement',async()=>{
+ await check('a new message flies from the composer and keeps its bubble through acknowledgement',async()=>{
   const message='Zaahid → Layaana: hello ♡';
   for(const page of [zaahid,layaana])await page.evaluate(()=>{
    localStorage.setItem('universe-motion','full');
@@ -52,8 +52,8 @@ try{
    window.restoreMessageAnimation=()=>{Element.prototype.animate=animate};
    Element.prototype.animate=function(frames,options){
     const animation=animate.call(this,frames,options);
-    if(this.matches('.message-main'))window.messageEntrances.push({
-     text:this.querySelector('.message-text')?.textContent,
+    if(this.matches('.send-flight,.message-main'))window.messageEntrances.push({
+     text:this.querySelector('.message-text')?.textContent||document.querySelector('.message.pending:last-child .message-text')?.textContent,
      connected:this.isConnected,
      liveTimeline:animation.timeline===document.timeline,
      transforms:animation.effect.getKeyframes().map(frame=>frame.transform)
@@ -71,7 +71,7 @@ try{
    await send(zaahid,message);
    const pending=zaahid.locator('.message.pending').filter({hasText:message});
    const bubble=await pending.locator('.bubble').elementHandle();
-   assert(await bubble.evaluate(el=>Number(getComputedStyle(el.parentElement).opacity)>0),'Optimistic text must be painted during its bounce');
+   assert(await bubble.evaluate(el=>el.isConnected),'Insert the optimistic bubble before acknowledgement');
    release();
    const received=layaana.getByText(message,{exact:true});
    await received.waitFor();
@@ -84,7 +84,8 @@ try{
     assert.equal(entries.length,1);
     assert.equal(entries[0].connected,true);
     assert.equal(entries[0].liveTimeline,true);
-    assert(entries[0].transforms.some(transform=>transform.includes('translateY(-3px)')),'The entrance must overshoot before settling');
+    const expectedMotion=page===zaahid?/translateY\([1-9]/:/translateY\(-3px\)/;
+    assert(entries[0].transforms.some(transform=>expectedMotion.test(transform)));
     await page.waitForFunction(text=>[...document.querySelectorAll('.message-main')].some(el=>el.querySelector('.message-text')?.textContent===text&&getComputedStyle(el).opacity==='1'&&!el.getAnimations().length),message);
    }
   }finally{

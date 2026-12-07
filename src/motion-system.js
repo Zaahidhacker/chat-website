@@ -21,16 +21,7 @@ export function release(el,from,velocity=0){
  stopMotion(el);el.style.removeProperty('transform');if(reducedMotion())return;
  const path=springSamples(from,velocity);return move(el,path.map(x=>({transform:`translateX(${x}px)`})),{duration:(path.length-1)/120*1000,easing:'linear'});
 }
-// The send bounce, refined: one animate() call on .message-main, no
-// opacity in the keyframes (the message is painted from frame 0), no
-// wall-clock delay, and the transform lives on the element — so a
-// keyboard/viewport shift moves the message and its animation together
-// instead of stranding anything. The -3px overshoot is pinned by
-// Zaahid's bounce test in tests/browser.mjs; the extra 1px settle
-// keyframe is what makes the landing soft instead of snapping straight
-// from the overshoot to rest. No glass skin, no FLIP travel — the
-// liquid-glass morph was removed at Zaahid's request (too much), and
-// this plain bounce is the whole send animation.
+// Messages that arrive without a composer origin enter in place.
 export function enterMessage(el,delay=0){
  if(!el?.isConnected)return Promise.resolve();
  const gentle=liteMotion();

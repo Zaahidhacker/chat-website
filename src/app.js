@@ -32,6 +32,7 @@ let S = { user: null, me: null, partner: null, messages: [], favorites: /* @__PU
 function savedTheme(){try{return localStorage.getItem("universe-theme")||"dark"}catch{return "dark"}}
 let theme = savedTheme(), channel, pulse, presenceClock, typingTimer, lastTyped = 0, toastTimer, inviteMode = false, loadingOlder = false, refreshing = false, refreshQueued = false;
 let draft = "";
+let outgoingFlight;
 let sessionEpoch=0,syncCursor=0,historyRequest=0,receiptScheduler=null,hiddenPause=null,stashTimer=null,renderFrame=null,recoveryTimer=null,recoveryAttempts=0;
 function recoverSoon(){if(recoveryTimer||recoveryAttempts>=3||!S.user||S.demo||document.hidden||!navigator.onLine)return;recoveryTimer=setTimeout(()=>{recoveryTimer=null;refresh()},[1000,3000,8000][recoveryAttempts++])}
 let messageLookup=new Map(),reactionLookup=new Map(),autoScrollPending=false;
@@ -141,6 +142,7 @@ function flushStash(){
  try{sessionStorage.setItem('universe-draft-'+S.user.id,draft);sessionStorage.setItem('universe-outbox-'+S.user.id,JSON.stringify(S.messages.filter(m=>m.pending||m.failed)))}catch{ /* Messaging remains available when storage is disabled or full. */ }
 }
 function clearPrivateState(){
+ outgoingFlight=undefined;chatView?.clearSendFlight();
  swipeCleanup?.();swipeCleanup=null;chatView?.observeComposer(null);chatView?.unbindViewport();chatView?.closeNavigation();chatView?.clearMotion();
  chatView?.stopProject28();chatView?.closeSecret();ritualGame?.unmount();locationAPI?.dispose();island?.dispose();garden?.dispose();photoAPI?.dispose(S.user?.id);photoRecords.clear();
  sessionEpoch++;refreshing=false;refreshQueued=false;clearTimeout(stashTimer);stop();
@@ -415,6 +417,7 @@ function updateReceipts(){
 function receiptHTML(m){return chatView.receiptHTML(m,receiptLabel(m,S.partner))}
 
 function render() {
+ outgoingFlight=undefined;chatView.clearSendFlight();
  hideBoot();
  livePresence?.reconcile();
   swipeCleanup?.();swipeCleanup=null;chatView.observeComposer(null);ritualGame?.unmount();locationAPI?.unmount();island?.unmount();garden?.unmount();
@@ -443,10 +446,13 @@ function render() {
       }
     });
     ta.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !matchMedia("(max-width:700px)").matches && !e.isComposing) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         send();
       }
+    });
+    ta.form.querySelector('.send').addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && document.activeElement === ta) e.preventDefault();
     });
     $("#messages").addEventListener("scroll", () => {
       if (nearBottom()) {
@@ -457,7 +463,7 @@ function render() {
   }
 }
 function chatHTML() {
-  return `<div class="messages" id="messages" role="log" aria-label="Your conversation">${messagesHTML()}</div><div class="composer-area"><div id="typing" class="typing" aria-live="polite"></div><div id="reply-container">${replyHTML()}</div><form id="composer" class="composer">${ib("photo", "Share a photo", "attach-photo")}${ib("smile", "Choose an emoji", "emoji")}${ib("note", "A little note", "little-notes", "ritual-compose")}${ib("spark", "Send a wishing star", "wishing-star", "wish-compose")}<textarea id="message-input" rows="1" maxlength="8000" aria-label="Your message" placeholder="A little thought, just for you\u2026"></textarea>${ib("mic", "Record voice note", "voice-record")}<button type="submit" class="send" aria-label="Send message">${icon("send")}</button></form><div class="composer-footer"><span>${icon("heart")} A little world. Just us.</span><span class="desktop-hint">Enter to send \xB7 Shift + Enter for a new line</span><span>${icon("lock")} Invitation only</span></div></div>`;
+  return `<div class="messages" id="messages" role="log" aria-label="Your conversation">${messagesHTML()}</div><div class="composer-area"><div id="typing" class="typing" aria-live="polite"></div><div id="reply-container">${replyHTML()}</div><form id="composer" class="composer">${ib("photo", "Share a photo", "attach-photo")}${ib("smile", "Choose an emoji", "emoji")}${ib("note", "A little note", "little-notes", "ritual-compose")}${ib("spark", "Send a wishing star", "wishing-star", "wish-compose")}<textarea id="message-input" rows="1" enterkeyhint="send" maxlength="8000" aria-label="Your message" placeholder="A little thought, just for you\u2026"></textarea>${ib("mic", "Record voice note", "voice-record")}<button type="submit" class="send" aria-label="Send message">${icon("send")}</button></form><div class="composer-footer"><span>${icon("heart")} A little world. Just us.</span><span class="desktop-hint">Enter to send \xB7 Shift + Enter for a new line</span><span>${icon("lock")} Invitation only</span></div></div>`;
 }
 function messageSignature(m){
  const reply=messageLookup.get(m.reply_to);
@@ -490,7 +496,13 @@ function nearBottom() {
   const el = $("#messages");
   return autoScrollPending||!el || el.scrollHeight - el.scrollTop - el.clientHeight < 100;
 }
-function scrollBottom() {
+function scrollBottom(immediate=false) {
+  if(immediate){
+    const el=$("#messages");
+    if(el)el.scrollTop=el.scrollHeight;
+    chatView?.pinViewport();
+    return;
+  }
   chatView?.pinViewport();
   autoScrollPending=true;
   requestAnimationFrame(() => {
@@ -505,10 +517,11 @@ function updateMessages(force){
  if(renderFrame!==null)cancelAnimationFrame(renderFrame);
  renderFrame=requestAnimationFrame(()=>{renderFrame=null;
   const el=$('#messages');if(!el)return;
-  const near=force??nearBottom(),top=el.scrollTop;
+  const flight=outgoingFlight;outgoingFlight=undefined;
+  const near=flight?true:force??nearBottom(),top=el.scrollTop;
   const existing=new Map([...el.children].map(node=>[node.dataset.logKey,node]));
   const latestIds=new Set(S.messages.slice(-3).map(m=>'message-'+m.id));
-  let cursor=el.firstChild,cascade=0;
+  let cursor=el.firstChild,cascade=0,landing;
   for(const item of logItems()){
    let node=existing.get(item.key);
    const animate=!node&&near&&!S.older&&latestIds.has(item.key);
@@ -518,24 +531,20 @@ function updateMessages(force){
    }
    if(node===cursor)cursor=cursor.nextSibling;
    else el.insertBefore(node,cursor);
-   // A template node has an inactive animation timeline until it joins the page.
-   // The list is pinned synchronously first so the new message lands at the
-   // bottom even as the keyboard dismisses mid-send. The bounce itself is
-   // one animate() call on .message-main — no opacity, so the message is
-   // painted from the first frame, and no wall-clock delay, so a
-   // keyboard/viewport shift mid-flight moves the message and its animation
-   // together instead of stranding anything.
-   if(animate){
+   if(!existing.has(item.key)&&item.key===flight?.key){
+    landing=node.querySelector('.bubble');
+   }else if(animate){
     const last=S.messages[S.messages.length-1],isBubble=last&&last.pending&&last.sender===S.user.id&&item.key==='message-'+last.id;
     if(isBubble&&near&&!S.older)el.scrollTop=el.scrollHeight;
     chatView.enterMessage(node.querySelector('.message-main'),isBubble?0:cascade++*30);
    }
   }
   while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next}
-  if(near&&!S.older)scrollBottom();else el.scrollTop=top;
+  if(near&&!S.older)scrollBottom(Boolean(landing));else el.scrollTop=top;
   if((S.newMessages||(!near&&!S.older))&&!$('#jump'))$('.main').insertAdjacentHTML('beforeend','<button class="jump" id="jump" data-action="bottom">Latest little moments ↓</button>');
   if(near&&!S.older)requestAnimationFrame(receipt);
   updateReceipts();observePhotos();
+  if(landing)chatView.playSendFlight(landing,flight.origin,el);else chatView.checkSendFlight();
  });
 }
 function replyHTML() {
@@ -572,11 +581,12 @@ async function send() {
   }
   S.older=false;S.newMessages=false;
   const m = { id: crypto.randomUUID(), seq: Math.max(S.latestSeq||0, ...S.messages.map((x) => x.seq || 0)) + 1, sender: S.user.id, body, created_at: (/* @__PURE__ */ new Date()).toISOString(), reply_to: S.reply?.id || null, pending: true };
+  outgoingFlight={key:'message-'+m.id,origin:chatView.captureSendOrigin(input.form)};
   S.messages.push(m);
   draft = "";
   flushStash();
   input.value = "";
-  chatView.fitComposer(input);
+  chatView.resetComposer(input);
   S.reply = null;
   $("#reply-container").innerHTML = "";
   updateMessages(true);

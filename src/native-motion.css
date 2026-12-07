@@ -6,6 +6,7 @@
 .app-layout :is(.icon-btn,.send)>.icon{transition:transform var(--motion-micro) var(--motion-ease)}
 .app-layout .nav:active>.icon,.mobile-spaces button:active>.icon{transform:translateY(1px);transition:transform var(--motion-press) var(--motion-ease)}
 .app-layout .message-main{transition:none}
+.send-flight{position:fixed;z-index:6;pointer-events:none;transform-origin:top left}
 .swiping{user-select:none;-webkit-user-select:none}
 .message-actions-held>.message-actions{opacity:1}
 .modal.motion-managed,.modal-overlay:has(.motion-managed){animation:none;transition:none}
