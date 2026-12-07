@@ -1,4 +1,4 @@
-import {chromium} from 'playwright';import {existsSync} from 'node:fs';import assert from 'node:assert/strict';import http from 'node:http';import path from 'node:path';import {readFile,writeFile,mkdir} from 'node:fs/promises';import {createFixture,users} from './transport-fixture.mjs';
+import {chromium,devices} from 'playwright';import {existsSync} from 'node:fs';import assert from 'node:assert/strict';import http from 'node:http';import path from 'node:path';import {readFile,writeFile,mkdir} from 'node:fs/promises';import {createFixture,users} from './transport-fixture.mjs';
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.svg':'image/svg+xml'};
 const server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost');const baseline=url.pathname.startsWith('/baseline/'),root=path.resolve(baseline?'work/native-motion/baseline':'dist');let route=baseline?url.pathname.slice(9):url.pathname;if(route==='/')route='/index.html';const file=path.resolve(root,'.'+route);if(!file.startsWith(root+'/'))throw Error();let body=await readFile(file);if(baseline&&file.endsWith('.html'))body=body.toString().replaceAll('"/assets/','"/baseline/assets/');res.setHeader('content-type',types[path.extname(file)]||'application/octet-stream');res.end(body)}catch{res.writeHead(404).end()}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),args:['--no-sandbox']});const f=createFixture(220),contexts=[],errors=[],results=[],metrics={};
@@ -14,9 +14,10 @@ try{
  await check('progressive visual viewport resize tracks the composer once and keeps latest messages pinned',async()=>{await bottom(a);await a.locator('#message-input').focus();for(const height of [850,810,740,650,560,470,410,460,540,680,810,892]){await viewport(a,height);const state=await a.evaluate(()=>{const l=document.querySelector('#messages'),c=document.querySelector('#composer').getBoundingClientRect();return{bottom:c.bottom,gap:l.scrollHeight-l.scrollTop-l.clientHeight,height:document.querySelector('.app-layout').clientHeight}});assert(Math.abs(state.height-height)<2);assert(state.bottom<=height+1);assert(state.gap<3,'Latest stays pinned '+JSON.stringify({height,...state}))}assert.equal(await a.locator('#message-input').evaluate(el=>document.activeElement===el),true)});
  await check('toolbar offsets preserve an older reading anchor and pinch zoom remains browser-owned',async()=>{await a.locator('#messages').evaluate(el=>el.scrollTop=el.scrollHeight*.35);await a.waitForTimeout(100);const anchor=await a.evaluate(()=>{const l=document.querySelector('#messages'),r=l.getBoundingClientRect(),n=[...l.querySelectorAll('[data-message]')].find(n=>n.getBoundingClientRect().bottom>r.top+10);return{id:n.dataset.message,y:n.getBoundingClientRect().top}});for(const [h,y]of [[700,0],[520,14],[780,0],[892,0]]){await viewport(a,h,y);assert(Math.abs(await a.locator(`[data-message="${anchor.id}"]`).evaluate(el=>el.getBoundingClientRect().top)-anchor.y)<3)}const before=await a.evaluate(()=>document.documentElement.style.getPropertyValue('--app-height'));await viewport(a,450,20,1.8);assert.equal(await a.evaluate(()=>document.documentElement.style.getPropertyValue('--app-height')),before);await viewport(a,892)});
  await check('multiline growth and rapid typing preserve selection, delivery and bottom anchoring',async()=>{await bottom(a);await a.locator('#message-input').fill('One line\nSecond line\nThird line\nFourth line');await a.locator('#message-input').evaluate(el=>el.setSelectionRange(12,12));await a.waitForTimeout(250);assert.equal(await a.locator('#message-input').evaluate(el=>el.selectionStart),12);assert((await a.locator('#message-input').boundingBox()).height>70);await viewport(a,410);assert((await a.locator('#composer').boundingBox()).y>=0);for(let i=0;i<5;i++){await a.locator('#message-input').fill('Fluid message '+i);await a.getByRole('button',{name:'Send message',exact:true}).click();await b.getByText('Fluid message '+i,{exact:true}).waitFor()}await a.locator('#message-input').fill('A draft while a message arrives');f.add(users[1].id,'An incoming thought while you type');await a.getByText('An incoming thought while you type',{exact:true}).waitFor();assert.equal(await a.locator('#message-input').inputValue(),'A draft while a message arrives');await viewport(a,892)});
+ const pixel=await client(1,undefined,devices['Pixel 7 Pro']);
  await check('Enter and touch run one composer-to-message flight with no duplicate on acknowledgement',async()=>{
   const desktop=await client(0,1280,{isMobile:false,hasTouch:false});
-  for(const [page,trigger,body] of [[desktop,'enter','hi'],[b,'tap','hi again'],[b,'enter','hello']]){
+  for(const [page,trigger,body] of [[desktop,'enter','hi'],[pixel,'tap','hi again'],[pixel,'enter','hello'],[pixel,'beforeinput','Mobile keyboard send']]){
    const input=page.locator('#message-input');
    await input.fill(body);
    await input.press('Shift+Enter');
@@ -54,6 +55,10 @@ try{
     });
    },body);
    if(trigger==='tap')await page.getByRole('button',{name:'Send message',exact:true}).tap();
+   else if(trigger==='beforeinput'){
+    const accepted=await input.evaluate(el=>el.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',cancelable:true,bubbles:true})));
+    assert.equal(accepted,false);
+   }
    else await input.press('Enter');
    const flight=await page.evaluate(()=>Promise.race([window.sendFlight,new Promise(r=>setTimeout(()=>r(null),1000))]));
    assert(flight?.inert && flight.hidden);
@@ -79,7 +84,8 @@ try{
   assert.equal(await b.locator('.send-flight').count(),0);
   await b.emulateMedia({reducedMotion:'no-preference'});
  });
- await check('keyboard-open send lands exactly where the closed-keyboard send lands',async()=>{
+ await check('the same send flight continues as the mobile keyboard and toolbar move',async()=>{
+  const a=pixel;
   await bottom(a);
   await a.evaluate(()=>{localStorage.setItem('universe-motion','full');document.documentElement.removeAttribute('data-motion')});
   // Closed keyboard: send and record the settled bubble rect.
@@ -93,11 +99,25 @@ try{
   await a.locator('#message-input').focus();
   await a.locator('#message-input').fill('Open keyboard landing');
   await a.getByRole('button',{name:'Send message',exact:true}).click();
-  await a.locator('.send-flight').waitFor();
-  await viewport(a,892);
-  assert.equal(await a.locator('.send-flight').count(),0,'Keyboard dismissal clears the stale flight');
-  await a.getByText('Open keyboard landing',{exact:true}).waitFor();
+  const flight=a.locator('.send-flight');
+  await flight.evaluate(el=>{
+   window.keyboardFlight=el.getAnimations()[0];
+   window.keyboardFlight.pause();
+   window.keyboardFlight.currentTime=160;
+  });
+  await viewport(a,580,16);
+  await viewport(a,a.viewportSize().height);
   const openBubble=a.locator('.bubble').filter({hasText:'Open keyboard landing'});
+  assert.equal(await openBubble.evaluate(el=>getComputedStyle(el).opacity),'0');
+  await flight.evaluate(el=>{
+   if(el.getAnimations()[0]!==window.keyboardFlight)throw Error('Keyboard changes restarted the flight');
+   window.keyboardFlight.currentTime=329;
+  });
+  const [visual,landing]=await Promise.all([flight.boundingBox(),openBubble.boundingBox()]);
+  assert(Math.abs(visual.y+visual.height-landing.y-landing.height)<1);
+  assert(Math.abs(visual.x+visual.width-landing.x-landing.width)<1);
+  await flight.evaluate(()=>window.keyboardFlight.play());
+  await flight.waitFor({state:'detached'});
   assert.equal(await openBubble.evaluate(el=>getComputedStyle(el).opacity),'1');
   const open=await openBubble.boundingBox();
   assert(Math.abs(open.y-closed.y)<8,'Keyboard-open send must land at the same height as the closed send');

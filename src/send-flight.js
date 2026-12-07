@@ -6,7 +6,7 @@ let active;
 
 export function captureSendOrigin(form) {
   if (reducedMotion() || !form.animate) return;
-  return form.getBoundingClientRect();
+  return {form, rect: form.getBoundingClientRect()};
 }
 
 export function clearSendFlight() {
@@ -14,11 +14,7 @@ export function clearSendFlight() {
 }
 
 export function checkSendFlight() {
-  if (!active) return;
-  const {target, end, clear} = active;
-  if (!target.isConnected) return clear();
-  const rect = target.getBoundingClientRect();
-  if (['x', 'y', 'width', 'height'].some(key => Math.abs(rect[key] - end[key]) > 1)) clear();
+  active?.align();
 }
 
 function backdropPart(parent, left, width, color, radius = '0') {
@@ -36,18 +32,19 @@ function copyStyles(from, to, properties) {
   for (const property of properties) to.style[property] = style[property];
 }
 
-export function playSendFlight(target, origin, log) {
+export function playSendFlight(target, source, log) {
   clearSendFlight();
-  if (!target || !origin?.width || reducedMotion()) return;
+  if (!target || !source?.rect.width || reducedMotion()) return;
 
+  const origin = source.rect;
+  const composer = source.form.getBoundingClientRect();
   const end = target.getBoundingClientRect();
-  const bounds = log.getBoundingClientRect();
-  if (end.y < bounds.top || end.bottom > bounds.bottom || end.width < 4 || !end.height) return;
+  if (end.width < 4 || !end.height || end.height > log.clientHeight) return;
   const style = getComputedStyle(target);
   const startHeight = Math.min(end.height, Math.max(1, origin.height - 12));
-  const startY = origin.y + (origin.height - startHeight) / 2;
-  const left = origin.left - end.left;
-  const right = origin.right - end.right;
+  const startY = composer.bottom - (origin.height + startHeight) / 2;
+  const left = composer.left - end.left;
+  const right = composer.right - end.right;
 
   const overlay = document.createElement('div');
   overlay.className = 'send-flight';
@@ -120,20 +117,42 @@ export function playSendFlight(target, origin, log) {
     }));
   }
   const cleanup = new AbortController();
-  const resize = new ResizeObserver(checkSendFlight);
+  const options = {passive: true, signal: cleanup.signal};
+  let frame = 0, previousX = 0, previousY = 0;
+  function align() {
+    if (!target.isConnected) return clear();
+    // The keyboard and browser chrome can move the conversation during a send.
+    // Update the flight's position independently of its running keyframes.
+    const rect = target.getBoundingClientRect();
+    const x = rect.right - end.right, y = rect.bottom - end.bottom;
+    if (x === previousX && y === previousY) return;
+    previousX = x;
+    previousY = y;
+    overlay.style.translate = `${x}px ${y}px`;
+  }
+  function scheduleAlign() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      align();
+    });
+  }
+  const resize = new ResizeObserver(align);
   function clear() {
     active = undefined;
     cleanup.abort();
     resize.disconnect();
+    cancelAnimationFrame(frame);
     overlay.remove();
     for (const animation of animations) animation.cancel();
   }
-  active = {target, end, clear};
+  active = {align, clear};
   resize.observe(log);
-  log.addEventListener('scroll', checkSendFlight, {passive: true, signal: cleanup.signal});
-  window.addEventListener('resize', clear, {signal: cleanup.signal});
-  window.visualViewport?.addEventListener('resize', clear, {signal: cleanup.signal});
-  window.visualViewport?.addEventListener('scroll', clear, {signal: cleanup.signal});
+  resize.observe(target);
+  log.addEventListener('scroll', scheduleAlign, options);
+  window.addEventListener('resize', scheduleAlign, options);
+  window.visualViewport?.addEventListener('resize', scheduleAlign, options);
+  window.visualViewport?.addEventListener('scroll', scheduleAlign, options);
   const stopIfReduced = () => { if (reducedMotion()) clear(); };
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stopIfReduced, {signal: cleanup.signal});
   document.addEventListener('visibilitychange', stopIfReduced, {signal: cleanup.signal});

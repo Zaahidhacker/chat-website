@@ -445,11 +445,22 @@ function render() {
         lastTyped = Date.now();
       }
     });
+    let shiftNewline = false;
     ta.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      if (e.key !== "Enter") return;
+      shiftNewline = e.shiftKey;
+      if (shiftNewline) setTimeout(() => { shiftNewline = false; }, 0);
+      if (!shiftNewline && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         send();
       }
+    });
+    ta.addEventListener('beforeinput', (e) => {
+      // Some touch keyboards report their Send key as a newline input.
+      if (!e.cancelable || e.isComposing || shiftNewline || !matchMedia('(pointer: coarse)').matches) return;
+      if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return;
+      e.preventDefault();
+      send();
     });
     ta.form.querySelector('.send').addEventListener('pointerdown', (e) => {
       if (e.button === 0 && document.activeElement === ta) e.preventDefault();
