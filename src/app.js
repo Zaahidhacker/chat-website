@@ -98,12 +98,14 @@ function modal(html) {
   dialogRequest++;chatView?.watchClose('dialog',closeModal);
   if(!$("#modal-root").children.length)dialogOpener=document.activeElement;$("#app").inert=true;
   $("#modal-root").innerHTML = `<div class="modal-overlay"><section class="modal" role="dialog" aria-modal="true" aria-label="Conversation action">${ib("close", "Close", "close-modal", "modal-close")}${html}</section></div>`;
-  chatView?.prepareDialog($('.modal'));$('.modal').classList.add('motion-managed');chatView?.enterPanel($('.modal'));
+  chatView?.prepareDialog($('.modal'));$('.modal').classList.add('motion-managed');chatView?.enterDialog($('.modal'));
   const first = $("button,input,textarea", $(".modal"));
   first?.focus();
 }
 function closeModal(animate=true) {
- chatView?.unwatchClose('dialog');if(animate)chatView?.exitOverlay($('#modal-root').firstElementChild);
+ chatView?.unwatchClose('dialog');
+ const thumbnail=photoAPI?.closeViewer();
+ if(animate)chatView?.exitOverlay($('#modal-root').firstElementChild,thumbnail);
  dialogRequest++;
  voiceAPI?.dispose();
   photoSelection++;photoAPI?.cancelPreview();
@@ -534,7 +536,8 @@ function updateMessages(force){
   const latestIds=new Set(S.messages.slice(-3).map(m=>'message-'+m.id));
   let cursor=el.firstChild,cascade=0,landing;
   for(const item of logItems()){
-   let node=existing.get(item.key);
+   const previous=existing.get(item.key);
+   let node=previous;
    const animate=!node&&near&&!S.older&&latestIds.has(item.key);
    if(!node||renderSignatures.get(node)!==item.signature){
     const t=document.createElement('template');t.innerHTML=item.html();node=t.content.firstElementChild;
@@ -542,7 +545,8 @@ function updateMessages(force){
    }
    if(node===cursor)cursor=cursor.nextSibling;
    else el.insertBefore(node,cursor);
-   if(!existing.has(item.key)&&item.key===flight?.key){
+   if(previous&&previous!==node&&item.key.startsWith('message-'))chatView.animateMessageDetails(node,previous);
+   if(!previous&&item.key===flight?.key){
     landing=node.querySelector('.bubble');
    }else if(animate){
     const last=S.messages[S.messages.length-1],isBubble=last&&last.pending&&last.sender===S.user.id&&item.key==='message-'+last.id;
@@ -565,6 +569,7 @@ function beginReply(m){
  if(S.edit)draft=S.editDraft||'';S.reply=m;S.edit=null;closeModal();
  if(S.page!=='chat'){S.page='chat';render()}
  $('#reply-container').innerHTML=replyHTML();$('#message-input').value=draft;chatView.fitComposer($('#message-input'));
+ chatView.enterReply($('.reply-bar'));
  $('#message-input').focus({preventScroll:true});
 }
 async function send() {
@@ -718,7 +723,7 @@ async function action(a, el) {
    try{await api.saveDraft(S.user.id,m,photo)}catch(error){el.disabled=false;throw error}api.takePreview();try{localStorage.setItem('universe-photo-pending-'+S.user.id,'1')}catch{}
    photoRecords.set(m.id,{id:m.id,width:photo.width,height:photo.height});api.localThumb(m.id,photo.thumb);S.messages.push(m);S.reply=null;$('#reply-container').innerHTML='';closeModal();flushStash();updateMessages(true);await transmit(m);return;
   }
-  if(a.startsWith('photo-view-')){const id=a.slice(11);if(!photoRecords.has(id)){const m=S.messages.find(m=>m.id===id);if(m)await loadPhotos([m])}const p=photoRecords.get(id);if(p?.sent){const api=await photos();dialogOpener=document.activeElement;$('#app').inert=true;chatView.watchClose('dialog',closeModal);await api.show(p,$('#modal-root'))}else toast('Photo not ready yet. Check your connection and tap again.');return}
+  if(a.startsWith('photo-view-')){const id=a.slice(11);if(!photoRecords.has(id)){const m=S.messages.find(m=>m.id===id);if(m)await loadPhotos([m])}const p=photoRecords.get(id);if(p?.sent){const api=await photos();dialogOpener=document.activeElement;$('#app').inert=true;chatView.watchClose('dialog',closeModal);await api.show(p,$('#modal-root'),el)}else toast('Photo not ready yet. Check your connection and tap again.');return}
   if(a==='retry-session'){el.disabled=true;try{if(resumeSession)await enter(resumeSession.session,resumeSession.welcome);else await restoreSession()}finally{el.disabled=false}return}
   if(a==='notifications'){
    if(S.demo){toast('Sign in to enable private notifications.');return}
@@ -790,6 +795,7 @@ async function action(a, el) {
     return;
   }
   if (a.startsWith("page-")) {
+    const previous=S.page,previousTab=$('.space-indicator')?.getBoundingClientRect();
     S.page = a.slice(5);const at=sessionEpoch;if(['settings','keepsakes','about'].includes(S.page))await secondaryPages();if(at!==sessionEpoch)return;
     if (S.page === "keepsakes" && !S.demo && S.favorites.size) {
       const { data, error } = await db.from("universe_messages").select("*").in("id", [...S.favorites]);
@@ -800,7 +806,7 @@ async function action(a, el) {
       S.keepsakes = data;await loadPhotos(data);
     }
     render();
-    if(S.page!=="chat")chatView.enterPanel($(".content-page"));
+    if(S.page!==previous)chatView.enterSpace($(".main"),previousTab);
     if (S.page === "chat") {
       scrollBottom();
       receipt();

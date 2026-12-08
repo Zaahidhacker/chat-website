@@ -27,8 +27,40 @@ try {
  await page.keyboard.press('Escape');await page.waitForTimeout(200);
  assert.equal(await target.evaluate(el=>el.matches(':focus-visible')),true);
  assert.equal(await target.evaluate(el=>getComputedStyle(el).scale),'1');
+ await page.evaluate(()=>{
+  document.documentElement.removeAttribute('data-motion');
+  const animate=Element.prototype.animate;
+  window.interactionMotion=[];
+  Element.prototype.animate=function(...args){
+   const animation=animate.apply(this,args);
+   if(this.matches('.space-indicator,.reply-bar,.reaction,.reaction-picker button,.message-meta > .icon')){
+    window.interactionMotion.push({target:this.className.baseVal??this.className,
+     picker:this.matches('.reaction-picker button'),delay:animation.effect.getTiming().delay});
+   }
+   return animation;
+  };
+ });
+ await page.getByRole('button',{name:'Keepsakes tab'}).tap();
+ await page.locator('#keepsake-list').waitFor();
+ await page.getByRole('button',{name:'Chat tab'}).tap();
+ await page.locator('#message-input').waitFor();
+ assert.equal(await page.locator('#message-input').inputValue(),'A draft stays safe');
+ const message=page.locator('.message').last();
+ await message.getByRole('button',{name:'Message actions'}).click();
+ await page.getByRole('button',{name:'React ✨',exact:true}).click();
+ await message.getByRole('button',{name:'Reaction ✨',exact:true}).waitFor();
+ await message.getByRole('button',{name:'Message actions'}).click();
+ await page.getByRole('button',{name:'Reply to this message',exact:false}).click();
+ await page.locator('.reply-bar').waitFor();
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ await message.getByRole('button',{name:'Message actions'}).click();
+ await page.getByRole('button',{name:/Save to keepsakes/}).click();
+ await message.locator('.message-meta > .icon').waitFor();
+ const interactions=await page.evaluate(()=>window.interactionMotion);
+ for(const target of ['space-indicator','reply-bar','reaction','icon'])assert(interactions.some(entry=>entry.target===target),target);
+ assert(interactions.some(entry=>entry.picker&&entry.delay>0));
  await page.screenshot({path:'work/animate-mobile.png'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- console.log('PASS: dialog timing, reduced motion, draft/history/scroll preservation, pointer press, keyboard focus and mobile overflow');
+ console.log('PASS: dialog and picker timing, tab glide, reply, reaction and bookmark motion, reduced motion, draft preservation and keyboard focus');
  await context.close();
 } finally {await browser.close();server.close()}

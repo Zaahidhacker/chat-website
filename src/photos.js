@@ -1,14 +1,14 @@
-import {move,timing} from './motion-system.js';
+import {clearExitLayers,liteMotion,move,photoTransform,reducedMotion,timing} from './motion-system.js';
 import {compressPhoto} from './photo-codec.js';
 import {savePhotoDraft,loadPhotoDrafts,deletePhotoDraft,clearPhotoDrafts} from './photo-outbox.js';
 const URL_BASE='https://jczsnrzqocstbpsgwkdy.supabase.co',KEY='sb_publishable_bC-d7dzejgvGCetYD-JjOg_WKEZKJco';
-let db,owner,preview,worker,processingReject,selection=0,observer,viewerId,zoom=1,epoch=0;
+let db,owner,preview,worker,processingReject,selection=0,observer,viewerId,viewer,thumbnail,zoom=1,epoch=0;
 const urls=new Map(),inflight=new Map(),requests=new Set();
 function keep(key,blob){if(urls.has(key))return urls.get(key);const value=URL.createObjectURL(blob);urls.set(key,value);const full=key.endsWith(':full'),keys=[...urls.keys()].filter(k=>k.endsWith(':full')===full);while(keys.length>(full?6:32)){const old=keys.shift();if(old===viewerId+':full'){keys.push(old);continue}URL.revokeObjectURL(urls.get(old));urls.delete(old)}return value}
 
 export function configure(client,userId){if(owner&&owner!==userId)dispose(owner);db=client;owner=userId;if(!document.querySelector('[data-photo-styles]')){const link=document.createElement('link');link.rel='stylesheet';link.href=PHOTO_STYLE_URL;link.dataset.photoStyles='';document.head.append(link)}}
 export function cancelPreview(){selection++;const reject=processingReject;processingReject=null;reject?.(Error('Photo selection was cancelled.'));if(preview?.url)URL.revokeObjectURL(preview.url);preview=null;worker?.terminate();worker=null}
-export function dispose(userId){epoch++;cancelPreview();observer?.disconnect();for(const xhr of requests)xhr.abort();requests.clear();for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();inflight.clear();viewerId=null;clearPhotoDrafts(userId).catch(()=>{});try{if(userId)localStorage.removeItem('universe-photo-pending-'+userId)}catch{}owner=null}
+export function dispose(userId){epoch++;cancelPreview();observer?.disconnect();for(const xhr of requests)xhr.abort();requests.clear();for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();inflight.clear();viewerId=viewer=thumbnail=null;clearPhotoDrafts(userId).catch(()=>{});try{if(userId)localStorage.removeItem('universe-photo-pending-'+userId)}catch{}owner=null}
 async function compress(file){
  if(typeof Worker==='undefined')return compressPhoto(file);
  return new Promise((resolve,reject)=>{
@@ -58,9 +58,69 @@ export function observe(root,lookup){
  observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){load(entry.target);observer.unobserve(entry.target)}},{root:root.id==='messages'?root:null,rootMargin:'120px'});
  for(const img of root.querySelectorAll('[data-photo-id]')){const cached=urls.get(img.dataset.photoId+':thumb');if(cached){img.src=cached;img.dataset.loaded='yes';img.closest('.photo-frame')?.classList.add('loaded')}else observer.observe(img)}
 }
-export async function show(photo,root){
+export function closeViewer() {
+ const source=thumbnail;
+ viewer=thumbnail=null;
+ if(zoom!==1||!source?.isConnected)return;
+ const rect=source.getBoundingClientRect();
+ const clip=source.closest('.messages,.content-page')?.getBoundingClientRect();
+ if(clip&&(rect.top<clip.top||rect.bottom>clip.bottom))return;
+ return source;
+}
+
+export async function show(photo,root,trigger){
+ clearExitLayers();
  viewerId=photo.id;zoom=1;root.innerHTML='<div class="photo-lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer"><header><span>Just between us</span><div><button data-action="photo-zoom" aria-label="Zoom photo" disabled>＋</button><button data-action="photo-download" aria-label="Download photo" disabled>↓</button><button data-action="close-modal" aria-label="Close photo">×</button></div></header><div class="photo-stage"><div class="photo-canvas"><p role="status">Opening your photo…</p></div></div><p class="photo-view-help">Pinch or use ＋ to zoom. Drag to explore.</p></div>';
- root.querySelector('[aria-label="Close photo"]').focus();
- try{const url=await fetchImage(photo,true);if(viewerId!==photo.id||!root.querySelector('.photo-canvas'))return;root.querySelector('.photo-canvas').innerHTML='<img alt="Shared photo" draggable="false">';for(const b of root.querySelectorAll('[disabled]'))b.disabled=false;const img=root.querySelector('img');img.src=url;img.dataset.baseWidth=Math.min(root.querySelector('.photo-stage').clientWidth-24,photo.width);img.style.width=img.dataset.baseWidth+'px';root.querySelector('[data-action="photo-download"]').onclick=()=>{const a=document.createElement('a');a.href=url;a.download='our-little-moment-'+photo.id.slice(0,8)+'.jpg';a.click()};root.querySelector('[data-action="photo-zoom"]').onclick=()=>{const previous=zoom,matrix=getComputedStyle(img).transform,scale=matrix==='none'?1:new DOMMatrixReadOnly(matrix).m11;zoom=zoom===1?2.5:1;img.style.transformOrigin='top left';img.style.width=Number(img.dataset.baseWidth)*zoom+'px';move(img,[{transform:`scale(${previous*scale/zoom})`},{transform:'none'}],{duration:timing.panel});root.querySelector('[data-action="photo-zoom"]').textContent=zoom===1?'＋':'−'};
- }catch{const p=root.querySelector('.photo-canvas');if(p)p.innerHTML='<p role="alert">Couldn’t open this photo. Close and tap it again to retry.</p>'}
+ const panel=viewer=root.firstElementChild;
+ const stage=panel.querySelector('.photo-stage'),canvas=stage.firstElementChild;
+ const source=trigger?.querySelector('img');
+ thumbnail=source?.complete&&source.naturalWidth?source:null;
+ panel.querySelector('[aria-label="Close photo"]').focus({preventScroll:true});
+ const img=document.createElement('img');
+ img.alt='Shared photo';img.draggable=false;
+ const ratio=photo.width/photo.height;
+ const width=Math.max(1,Math.min(stage.clientWidth-24,(stage.clientHeight-4)*ratio,photo.width));
+ img.style.width=width+'px';img.style.aspectRatio=String(ratio);
+ if(thumbnail){
+  img.src=thumbnail.currentSrc;
+  canvas.replaceChildren(img);
+  const from=thumbnail.getBoundingClientRect(),end=img.getBoundingClientRect();
+  if(from.width&&end.width&&!reducedMotion()&&!liteMotion()){
+   stage.classList.add('photo-opening');
+   img.style.transformOrigin='top left';
+   move(img,[{transform:photoTransform(from,end)},{transform:'none'}],{duration:timing.navigation})
+    .finally(()=>stage.classList.remove('photo-opening'));
+  }
+ }
+ try{
+  const url=await fetchImage(photo,true);
+  if(viewer!==panel||!panel.isConnected)return;
+  if(img.isConnected){
+   const full=new Image();
+   full.src=url;
+   await full.decode();
+   if(viewer!==panel||!panel.isConnected)return;
+   img.src=url;
+  }else{
+   img.src=url;
+   canvas.replaceChildren(img);
+   move(img,[{opacity:.55},{opacity:1}],{duration:timing.micro});
+  }
+  for(const button of panel.querySelectorAll('[disabled]'))button.disabled=false;
+  panel.querySelector('[data-action="photo-download"]').onclick=()=>{
+   const a=document.createElement('a');a.href=url;a.download='our-little-moment-'+photo.id.slice(0,8)+'.jpg';a.click();
+  };
+  const zoomButton=panel.querySelector('[data-action="photo-zoom"]');
+  zoomButton.onclick=()=>{
+   const previous=zoom,matrix=getComputedStyle(img).transform,scale=matrix==='none'?1:new DOMMatrixReadOnly(matrix).m11;
+   zoom=zoom===1?2.5:1;
+   img.style.transformOrigin='top left';img.style.width=width*zoom+'px';
+   move(img,[{transform:`scale(${previous*scale/zoom})`},{transform:'none'}],{duration:timing.panel});
+   zoomButton.textContent=zoom===1?'＋':'−';
+  };
+ }catch{
+  if(viewer!==panel||!panel.isConnected)return;
+  canvas.insertAdjacentHTML(img.isConnected?'beforeend':'afterbegin','<p role="alert">Couldn’t open the full photo. Close and tap it again to retry.</p>');
+  canvas.querySelector('[role="status"]')?.remove();
+ }
 }

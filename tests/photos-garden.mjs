@@ -15,6 +15,51 @@ try{
  await check('closing photo preparation cancels its worker and never opens a late preview',async()=>{const pattern='**/assets/photo-worker-*.js';await a.route(pattern,async route=>{await new Promise(r=>setTimeout(r,1300));await route.continue().catch(()=>{})});await a.getByRole('button',{name:'Share a photo',exact:true}).click();await a.locator('#photo-gallery').setInputFiles({name:'cancel-me.png',mimeType:'image/png',buffer:image});await a.getByText('Preparing your photo on this device…',{exact:true}).waitFor();await a.keyboard.press('Escape');await new Promise(r=>setTimeout(r,1600));assert.equal(await a.locator('.photo-preview,.modal').count(),0);assert.equal(await a.locator('#app').evaluate(e=>e.inert),false);assert.equal(fixture.photos.size,0);assert.equal(fixture.objects.size,0);await a.unroute(pattern)});
  await check('photos are compressed in a worker and received as private thumbnails',async()=>{await select(a,image);await a.locator('#photo-caption').fill('Our first little photo');await a.getByRole('button',{name:'Send photo',exact:true}).click();await until(()=>fixture.photos.size===1&&[...fixture.photos.values()][0].sent);const record=[...fixture.photos.values()][0];assert(Math.max(record.width,record.height)<=1600);assert(record.bytes<=524288&&record.thumb_bytes<=32768);assert(record.bytes<image.length);await b.locator(`[data-message="${record.id}"] .photo-frame.loaded`).waitFor();assert.equal(await b.getByText('Our first little photo',{exact:true}).count(),1);const fullReads=fixture.requests.filter(r=>r.method==='GET'&&r.path.includes('/universe-photos/'));assert.equal(fullReads.length,0);results.push({name:'compression measurement',input:image.length,full:record.bytes,thumbnail:record.thumb_bytes,width:record.width,height:record.height})});
  const first=[...fixture.photos.values()][0];
+ await check('the photo expands from the thumbnail and returns to it without blocking the viewer',async()=>{
+  const thumbnail=b.locator(`[data-message="${first.id}"] .photo-frame.loaded`);
+  await thumbnail.scrollIntoViewIfNeeded();
+  await b.evaluate(()=>{
+   document.documentElement.removeAttribute('data-motion');
+   const animate=Element.prototype.animate;
+   window.photoMotion=[];
+   Element.prototype.animate=function(...args){
+    const animation=animate.apply(this,args);
+    if(this.matches('.photo-canvas img'))window.photoMotion.push({
+     returning:!!this.closest('.motion-ghost'),
+     transforms:animation.effect.getKeyframes().map(frame=>frame.transform)
+    });
+    return animation;
+   };
+   window.restorePhotoMotion=()=>{Element.prototype.animate=animate};
+  });
+  const path='**/storage/v1/object/universe-photos/**';
+  let release;
+  const hold=new Promise(resolve=>{release=resolve});
+  await b.route(path,async route=>{await hold;await route.fallback()});
+  try{
+   const thumbURL=await thumbnail.locator('img').evaluate(img=>img.currentSrc);
+   await thumbnail.tap();
+   const image=b.locator('#modal-root .photo-canvas img');
+   await image.waitFor();
+   assert.equal(await image.evaluate(img=>img.currentSrc),thumbURL);
+   assert(await b.getByRole('button',{name:'Download photo',exact:true}).isDisabled());
+   release();
+   await b.waitForFunction(()=>!document.querySelector('[data-action="photo-download"]').disabled);
+   assert.notEqual(await image.evaluate(img=>img.currentSrc),thumbURL);
+   await b.getByRole('button',{name:'Close photo',exact:true}).tap();
+   const [open,close]=await b.evaluate(()=>window.photoMotion);
+   assert.equal(open.returning,false);
+   assert.match(open.transforms[0],/translate\(.*scale\(/);
+   assert.equal(open.transforms.at(-1),'none');
+   assert.equal(close.returning,true);
+   assert.match(close.transforms.at(-1),/translate\(.*scale\(/);
+   assert(await thumbnail.evaluate(el=>document.activeElement===el));
+   await b.locator('.motion-ghost').waitFor({state:'detached'});
+  }finally{
+   release();await b.unroute(path);
+   await b.evaluate(()=>window.restorePhotoMotion());
+  }
+ });
  await check('full photo opens, zooms and downloads without a second full-image transfer',async()=>{await b.locator(`[data-message="${first.id}"]`).getByRole('button',{name:'Open photo',exact:true}).click();await b.locator('.photo-canvas img').waitFor();await until(()=>b.locator('.photo-canvas img').evaluate(img=>img.complete&&img.naturalWidth>0));const base=await b.locator('.photo-canvas img').evaluate(el=>el.getBoundingClientRect().width);await b.getByRole('button',{name:'Zoom photo',exact:true}).click();await b.waitForFunction(base=>document.querySelector('.photo-canvas img').getBoundingClientRect().width>base*2,base);assert((await b.locator('.photo-canvas img').evaluate(el=>el.getBoundingClientRect().width))>base*2);const before=fixture.requests.filter(r=>r.method==='GET'&&r.path.includes('/universe-photos/')).length;const downloading=b.waitForEvent('download');await b.getByRole('button',{name:'Download photo',exact:true}).click();const download=await downloading;assert.match(download.suggestedFilename(),/\.jpg$/);const file=await download.path();const downloaded=await readFile(file);assert.equal(downloaded.length,first.bytes);assert.equal(downloaded[0],255);assert.equal(downloaded[1],216);assert.equal(fixture.requests.filter(r=>r.method==='GET'&&r.path.includes('/universe-photos/')).length,before);await b.getByRole('button',{name:'Close photo',exact:true}).click()});
  await check('swiping a photo replies without opening the viewer',async()=>{const target=b.locator(`[data-message="${first.id}"] .photo-frame`);await target.scrollIntoViewIfNeeded();const box=await target.boundingBox(),cdp=await girl.newCDPSession(b),x=box.x+12,y=box.y+box.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});for(let i=1;i<=6;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+i*15,y}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await b.locator('.reply-bar').waitFor();assert.equal(await b.locator('.photo-lightbox').count(),0);await b.getByRole('button',{name:'Cancel',exact:true}).click()});
  await check('unauthenticated requests cannot retrieve private photo bytes',async()=>{const status=await b.evaluate(async path=>(await fetch('https://jczsnrzqocstbpsgwkdy.supabase.co/storage/v1/object/universe-photos/'+path)).status,first.path);assert.equal(status,403)});

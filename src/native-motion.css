@@ -11,8 +11,8 @@
 .message-actions-held>.message-actions{opacity:1}
 .modal.motion-managed,.modal-overlay:has(.motion-managed){animation:none;transition:none}
 .modal.motion-exiting{pointer-events:none}
-@starting-style{.reply-bar{opacity:.5;transform:translateY(5px)}.typing:not(:empty){opacity:0;transform:translateY(3px)}.photo-lightbox{opacity:0}.photo-preview{opacity:0}}
-.reply-bar,.typing,.photo-lightbox,.photo-preview{transition:opacity var(--motion-micro) ease,transform var(--motion-panel) var(--motion-ease)}
+@starting-style{.typing:not(:empty){opacity:0;transform:translateY(3px)}.photo-lightbox{opacity:0}.photo-preview{opacity:0}}
+.typing,.photo-lightbox,.photo-preview{transition:opacity var(--motion-micro) ease,transform var(--motion-panel) var(--motion-ease)}
 .composer .send[data-has-text]>.icon{transition:transform var(--motion-micro) var(--motion-ease)}
 @media(prefers-reduced-motion:reduce){.app-layout *,.modal-overlay *,.photo-lightbox *,.session-transition *{animation:none!important;transition:none!important}.app-layout button:active>.icon{transform:none!important}}
 
@@ -116,3 +116,7 @@
 @keyframes session-spin{to{transform:rotate(360deg)}}
 @keyframes session-twinkle{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}
 @keyframes session-rise{from{opacity:0;transform:translateY(6px)}}
+
+.reply-bar{transform-origin:bottom center}
+.mobile-spaces button{position:relative}
+.space-indicator{position:absolute;top:0;left:calc(50% - 9px);width:18px;height:2px;border-radius:2px;background:var(--accent);pointer-events:none}
